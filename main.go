@@ -73,7 +73,7 @@ func main() {
 	r := gin.Default()
 
 	// Load templates from embed FS
-	tmpl := template.Must(template.ParseFS(templateFS, "templates/pages/*.html"))
+	tmpl := template.Must(template.ParseFS(templateFS, "templates/partials/*.html", "templates/pages/*.html"))
 	r.SetHTMLTemplate(tmpl)
 
 	// Static files

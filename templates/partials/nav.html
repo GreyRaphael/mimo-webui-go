@@ -1,5 +1,9 @@
 {{define "partials/nav.html"}}
-<aside class="w-56 bg-gray-800 border-r border-gray-700 flex flex-col shrink-0">
+<!-- Mobile: Nav overlay -->
+<div x-show="navOpen" @click="closeNav()" class="md:hidden fixed inset-0 bg-black/50 z-40" style="display:none"></div>
+
+<!-- Nav sidebar: desktop = fixed visible, mobile = slide-out drawer -->
+<aside class="nav-sidebar w-56 bg-gray-800 border-r border-gray-700 flex flex-col shrink-0" :class="navOpen ? 'open' : ''">
     <div class="p-4 border-b border-gray-700">
         <h1 class="text-lg font-bold text-blue-400">🤖 MiMo WebUI</h1>
     </div>
@@ -26,8 +30,11 @@
     <div class="p-3 border-t border-gray-700 text-sm text-gray-400">
         {{if .user}}
         <div class="flex items-center justify-between">
-            <span>👤 {{.user.Username}}</span>
-            <a href="/login" class="text-red-400 hover:text-red-300" onclick="document.cookie='token=;path=/;max-age=0'">退出</a>
+            <button @click="showSettings = true; navOpen = false" class="flex items-center gap-2 hover:text-blue-400 transition cursor-pointer">
+                <span>👤 {{.user.Username}}</span>
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+            </button>
+            <a href="/login" class="text-red-400 hover:text-red-300" @click.prevent="logout()">退出</a>
         </div>
         {{end}}
     </div>

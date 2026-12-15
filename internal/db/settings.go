@@ -5,23 +5,6 @@ import (
 	"database/sql"
 )
 
-// GetSetting returns a setting value for a user, or empty string if not set.
-// Only sql.ErrNoRows is treated as "not set"; any other error is returned.
-func GetSetting(ctx context.Context, db *DB, userID int64, name string) (string, error) {
-	var value sql.NullString
-	err := db.QueryRowContext(ctx,
-		`SELECT value FROM settings WHERE user_id = ? AND name = ?`,
-		userID, name,
-	).Scan(&value)
-	if err != nil {
-		if err == sql.ErrNoRows {
-			return "", nil // not set is not an error
-		}
-		return "", err
-	}
-	return value.String, nil
-}
-
 // SetSetting upserts a setting value for a user.
 func SetSetting(ctx context.Context, db *DB, userID int64, name, value string) error {
 	_, err := db.ExecContext(ctx,

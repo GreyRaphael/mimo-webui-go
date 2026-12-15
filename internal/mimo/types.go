@@ -47,17 +47,6 @@ type VideoURLObj struct {
 	URL string `json:"url"`
 }
 
-// AsrOptions controls automatic speech recognition behaviour.
-type AsrOptions struct {
-	Language string `json:"language,omitempty"`
-}
-
-// TtsAudioConfig controls text-to-speech output format.
-type TtsAudioConfig struct {
-	Format string  `json:"format"`
-	Voice  *string `json:"voice,omitempty"`
-}
-
 // ---- Response types ----
 
 // ChatResponse is the top-level response from /chat/completions.
@@ -91,11 +80,4 @@ type Usage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
-}
-
-// SSEEvent represents a single server-sent event parsed from the stream.
-type SSEEvent struct {
-	Type    string // e.g. "message", "error", "done"
-	Content string // raw JSON data string
-	Audio   []byte // decoded audio bytes when present
 }

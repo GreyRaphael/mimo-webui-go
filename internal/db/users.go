@@ -83,24 +83,3 @@ func CountUsers(ctx context.Context, db *DB) (int, error) {
 	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
 	return n, err
 }
-
-// ListUsers returns all users ordered by creation time.
-func ListUsers(ctx context.Context, db *DB) ([]User, error) {
-	rows, err := db.QueryContext(ctx,
-		`SELECT id, username, password_hash, role, created_at, last_login FROM users ORDER BY created_at`,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var users []User
-	for rows.Next() {
-		var u User
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.CreatedAt, &u.LastLogin); err != nil {
-			return nil, err
-		}
-		users = append(users, u)
-	}
-	return users, rows.Err()
-}

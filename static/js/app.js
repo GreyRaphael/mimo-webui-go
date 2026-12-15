@@ -25,6 +25,51 @@ async function apiFetch(url, options = {}) {
     return resp;
 }
 
+// OpenAI-compatible SSE stream parser — parses JSON from data: lines
+function parseSSEStream(reader, callbacks) {
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    return new Promise((resolve, reject) => {
+        function processChunk({ done, value }) {
+            if (done) {
+                if (callbacks.onDone) callbacks.onDone();
+                resolve();
+                return;
+            }
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+                if (!line.startsWith('data:')) continue;
+                const data = line.startsWith('data: ') ? line.slice(6) : line.slice(5);
+                if (data === '[DONE]') {
+                    if (callbacks.onDone) callbacks.onDone();
+                    resolve();
+                    return;
+                }
+                try {
+                    const chunk = JSON.parse(data);
+                    const delta = chunk.choices?.[0]?.delta;
+                    if (!delta) continue;
+                    if (delta.reasoning_content && callbacks.onReasoning) {
+                        callbacks.onReasoning(delta.reasoning_content);
+                    }
+                    if (delta.content && callbacks.onMessage) {
+                        callbacks.onMessage(delta.content);
+                    }
+                } catch (e) {
+                    // Skip unparseable lines
+                }
+            }
+
+            reader.read().then(processChunk).catch(reject);
+        }
+        reader.read().then(processChunk).catch(reject);
+    });
+}
+
 // ============================================================
 // Mobile nav drawer + settings modal state
 // ============================================================

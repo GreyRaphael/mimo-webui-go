@@ -36,8 +36,9 @@ echo "[2/5] 创建配置目录 ${CONFIG_DIR}..."
 mkdir -p "${CONFIG_DIR}"
 if [ ! -f "${CONFIG_DIR}/config.toml" ]; then
     cp "${SCRIPT_DIR}/config.toml.example" "${CONFIG_DIR}/config.toml"
+    chmod 600 "${CONFIG_DIR}/config.toml"
     echo "✓ 配置文件已生成: ${CONFIG_DIR}/config.toml"
-    echo "  ⚠️  请编辑 config.toml 填入你的 API Key 和 admin 密码"
+    echo "  ⚠️  请编辑 config.toml 修改 jwt_secret 和 admin_password（API Key 在 Web 界面设置中配置）"
 else
     echo "✓ 配置文件已存在，跳过"
 fi

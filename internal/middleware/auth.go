@@ -65,9 +65,5 @@ func GetAuthUser(c *gin.Context) AuthUser {
 }
 
 func isAPIRequest(c *gin.Context) bool {
-	return strings.HasPrefix(c.Request.URL.Path, "/api/") || isHTMX(c) || strings.Contains(c.GetHeader("Accept"), "application/json")
-}
-
-func isHTMX(c *gin.Context) bool {
-	return c.GetHeader("HX-Request") == "true"
+	return strings.HasPrefix(c.Request.URL.Path, "/api/") || strings.Contains(c.GetHeader("Accept"), "application/json")
 }

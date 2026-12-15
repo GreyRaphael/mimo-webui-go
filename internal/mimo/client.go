@@ -94,24 +94,6 @@ func (c *Client) doRequest(ctx context.Context, path string, body any) (*http.Re
 	return resp, nil
 }
 
-// ---- Helper source types for building multimodal content ----
-
-// ImageSource describes an image to include in a request.
-type ImageSource struct {
-	URL string // data URI or remote URL
-}
-
-// AudioSource describes audio to include in a request.
-type AudioSource struct {
-	Data   string // base64-encoded audio bytes
-	Format string // e.g. "wav", "mp3"
-}
-
-// VideoSource describes a video to include in a request.
-type VideoSource struct {
-	URL string // remote URL
-}
-
 // FileToBase64DataURI reads a file, detects its MIME type, and returns a
 // data URI string of the form "data:<mime>;base64,<encoded>".
 func FileToBase64DataURI(filePath string) (string, error) {

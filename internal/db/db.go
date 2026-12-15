@@ -40,20 +40,8 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE IF NOT EXISTS uploads (
-    id            TEXT PRIMARY KEY,
-    user_id       INTEGER NOT NULL REFERENCES users(id),
-    original_name TEXT    NOT NULL,
-    mime_type     TEXT    NOT NULL,
-    size_bytes    INTEGER NOT NULL,
-    temp_path     TEXT    NOT NULL,
-    expires_at    TEXT    NOT NULL,
-    created_at    TEXT    NOT NULL DEFAULT (datetime('now'))
-);
-
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id);
-CREATE INDEX IF NOT EXISTS idx_uploads_expires ON uploads(expires_at);
 
 CREATE TABLE IF NOT EXISTS settings (
     user_id INTEGER NOT NULL REFERENCES users(id),
