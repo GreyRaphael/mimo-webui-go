@@ -8,11 +8,24 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+var defaultTransport = &http.Transport{
+	DialContext: (&net.Dialer{
+		Timeout:   15 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}).DialContext,
+	TLSHandshakeTimeout:   15 * time.Second,
+	ResponseHeaderTimeout: 60 * time.Second,
+	IdleConnTimeout:       90 * time.Second,
+	MaxIdleConns:          100,
+}
 
 // Client is an HTTP client for the MiMo API.
 type Client struct {
@@ -25,7 +38,7 @@ type Client struct {
 func NewClient(baseURL, apiKey string) *Client {
 	baseURL = strings.TrimRight(baseURL, "/")
 	return &Client{
-		httpClient: &http.Client{},
+		httpClient: &http.Client{Transport: defaultTransport},
 		baseURL:    baseURL,
 		apiKey:     apiKey,
 	}
@@ -74,7 +87,7 @@ func (c *Client) doRequest(ctx context.Context, path string, body any) (*http.Re
 	// Check for API errors (non-2xx status)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer resp.Body.Close()
-		bodyBytes, _ := io.ReadAll(resp.Body)
+		bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		return nil, fmt.Errorf("API error (status %d): %s", resp.StatusCode, string(bodyBytes))
 	}
 

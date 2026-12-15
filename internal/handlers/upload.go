@@ -1,9 +1,12 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -11,22 +14,71 @@ import (
 	"github.com/google/uuid"
 )
 
+var allowedExtMIME = map[string]string{
+	".mp3":  "audio/mpeg",
+	".wav":  "audio/wav",
+	".ogg":  "audio/ogg",
+	".flac": "audio/flac",
+	".m4a":  "audio/mp4",
+	".aac":  "audio/aac",
+	".wma":  "audio/x-ms-wma",
+	".mp4":  "video/mp4",
+	".webm": "video/webm",
+	".mov":  "video/quicktime",
+	".avi":  "video/x-msvideo",
+	".mkv":  "video/x-matroska",
+	".wmv":  "video/x-ms-wmv",
+	".flv":  "video/x-flv",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".png":  "image/png",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".bmp":  "image/bmp",
+}
+
 // UploadHandler returns a gin.HandlerFunc that handles file uploads.
 func UploadHandler(uploadDir string, maxImageMB, maxAudioMB, maxVideoMB int) gin.HandlerFunc {
+	maxOverallMB := maxImageMB
+	if maxAudioMB > maxOverallMB {
+		maxOverallMB = maxAudioMB
+	}
+	if maxVideoMB > maxOverallMB {
+		maxOverallMB = maxVideoMB
+	}
+	if maxOverallMB < 1 {
+		maxOverallMB = 1
+	}
+	maxBodyBytes := int64(maxOverallMB)*1024*1024 + 1024*1024
+
 	return func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
+
 		file, header, err := c.Request.FormFile("file")
 		if err != nil {
+			var maxBytesErr *http.MaxBytesError
+			if errors.As(err, &maxBytesErr) {
+				c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "文件大小超过允许上限"})
+				return
+			}
 			c.JSON(http.StatusBadRequest, gin.H{"error": "缺少文件"})
 			return
 		}
 		defer file.Close()
 
-		// Detect MIME type - try multiple methods
-		mimeType := detectMIME(header)
+		// Detect MIME type via whitelist extension first, then sniff file header
+		mimeType := detectMIME(header, file)
 
 		// Seek back to start
-		if seeker, ok := file.(interface{ Seek(int64, int) (int64, error) }); ok {
-			seeker.Seek(0, 0)
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "读取文件失败"})
+			return
+		}
+
+		// Explicitly reject SVG regardless of detection path
+		if strings.Contains(strings.ToLower(mimeType), "svg") {
+			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("不支持的文件类型: %s", mimeType)})
+			return
 		}
 
 		// Determine size limit
@@ -44,18 +96,15 @@ func UploadHandler(uploadDir string, maxImageMB, maxAudioMB, maxVideoMB int) gin
 		}
 
 		if header.Size > maxBytes {
-			c.JSON(http.StatusBadRequest, gin.H{
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{
 				"error": fmt.Sprintf("文件大小 %d MB 超过限制 %d MB", header.Size/(1024*1024), maxBytes/(1024*1024)),
 			})
 			return
 		}
 
-		// Generate UUID and save
+		// Generate UUID and save with validated extension
 		fileID := uuid.New().String()
-		ext := filepath.Ext(header.Filename)
-		if ext == "" {
-			ext = extensionFromMime(mimeType)
-		}
+		ext := safeExtension(header.Filename, mimeType)
 		savePath := filepath.Join(uploadDir, fileID+ext)
 
 		if err := c.SaveUploadedFile(header, savePath); err != nil {
@@ -67,67 +116,32 @@ func UploadHandler(uploadDir string, maxImageMB, maxAudioMB, maxVideoMB int) gin
 			"file_id":    fileID,
 			"mime_type":  mimeType,
 			"size_bytes": header.Size,
-			"temp_path":  savePath,
 		})
 	}
 }
 
-// detectMIME detects MIME type from filename extension and file content.
-func detectMIME(header *multipart.FileHeader) string {
+// detectMIME detects MIME type from whitelisted extension or file content header.
+func detectMIME(header *multipart.FileHeader, file multipart.File) string {
 	ext := strings.ToLower(filepath.Ext(header.Filename))
-
-	// Extension-based detection (more reliable for audio/video)
-	switch ext {
-	case ".mp3":
-		return "audio/mpeg"
-	case ".wav":
-		return "audio/wav"
-	case ".ogg":
-		return "audio/ogg"
-	case ".flac":
-		return "audio/flac"
-	case ".m4a":
-		return "audio/mp4"
-	case ".aac":
-		return "audio/aac"
-	case ".wma":
-		return "audio/x-ms-wma"
-	case ".mp4":
-		return "video/mp4"
-	case ".webm":
-		return "video/webm"
-	case ".mov":
-		return "video/quicktime"
-	case ".avi":
-		return "video/x-msvideo"
-	case ".mkv":
-		return "video/x-matroska"
-	case ".wmv":
-		return "video/x-ms-wmv"
-	case ".flv":
-		return "video/x-flv"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".png":
-		return "image/png"
-	case ".gif":
-		return "image/gif"
-	case ".webp":
-		return "image/webp"
-	case ".bmp":
-		return "image/bmp"
-	case ".svg":
-		return "image/svg+xml"
+	if mimeType, ok := allowedExtMIME[ext]; ok {
+		return mimeType
 	}
 
-	// Fallback: content-based detection
+	// Fallback: content-based sniffing
 	buf := make([]byte, 512)
-	if header.Size > 0 {
-		// Can't read from header directly, use extension result
-		return "application/octet-stream"
+	n, _ := io.ReadFull(file, buf)
+	if n > 0 {
+		return http.DetectContentType(buf[:n])
 	}
-	_ = buf
 	return "application/octet-stream"
+}
+
+func safeExtension(filename, mimeType string) string {
+	ext := strings.ToLower(filepath.Ext(filename))
+	if _, ok := allowedExtMIME[ext]; ok {
+		return ext
+	}
+	return extensionFromMime(mimeType)
 }
 
 // extensionFromMime returns a default file extension for a given MIME type.
@@ -141,9 +155,11 @@ func extensionFromMime(mime string) string {
 		return ".gif"
 	case strings.HasPrefix(mime, "image/webp"):
 		return ".webp"
+	case strings.HasPrefix(mime, "image/bmp"):
+		return ".bmp"
 	case strings.HasPrefix(mime, "audio/mpeg"):
 		return ".mp3"
-	case strings.HasPrefix(mime, "audio/wav"):
+	case strings.HasPrefix(mime, "audio/wav"), strings.HasPrefix(mime, "audio/wave"):
 		return ".wav"
 	case strings.HasPrefix(mime, "audio/ogg"):
 		return ".ogg"
@@ -155,17 +171,41 @@ func extensionFromMime(mime string) string {
 		return ".webm"
 	case strings.HasPrefix(mime, "video/quicktime"):
 		return ".mov"
+	case strings.HasPrefix(mime, "video/avi"), strings.HasPrefix(mime, "video/x-msvideo"):
+		return ".avi"
 	default:
 		return ""
 	}
+}
+
+// findUploadPath validates fileID as a UUID and looks up the exact file in uploadDir.
+func findUploadPath(uploadDir, fileID string) string {
+	if _, err := uuid.Parse(fileID); err != nil {
+		return ""
+	}
+	entries, err := os.ReadDir(uploadDir)
+	if err != nil {
+		return ""
+	}
+	prefix := fileID + "."
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if name == fileID || strings.HasPrefix(name, prefix) {
+			return filepath.Join(uploadDir, name)
+		}
+	}
+	return ""
 }
 
 // MediaServeHandler returns a handler that serves uploaded files by file_id.
 func MediaServeHandler(uploadDir string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		fileID := c.Param("file_id")
-		if fileID == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "missing file_id"})
+		if _, err := uuid.Parse(fileID); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid file_id"})
 			return
 		}
 		path := findUploadPath(uploadDir, fileID)
@@ -173,9 +213,7 @@ func MediaServeHandler(uploadDir string) gin.HandlerFunc {
 			c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
 			return
 		}
+		c.Header("X-Content-Type-Options", "nosniff")
 		c.File(path)
 	}
 }
-
-// Ensure multipart.File interface is used.
-var _ multipart.File

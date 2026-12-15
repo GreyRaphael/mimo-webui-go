@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"embed"
+	"errors"
 	"flag"
 	"fmt"
 	"html/template"
@@ -10,6 +11,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
@@ -51,11 +55,20 @@ func main() {
 		log.Fatalf("ensure default admin: %v", err)
 	}
 
+	if cfg.Auth.JWTSecret == "" || cfg.Auth.JWTSecret == "change-me-to-random-string" || cfg.Auth.JWTSecret == "change-me" {
+		log.Println("[security] ⚠️  jwt_secret 未修改或为空，请在 config.toml 中配置随机密钥！")
+	}
+
 	// Ensure upload dir exists
-	os.MkdirAll(cfg.Upload.TempDir, 0o755)
+	if err := os.MkdirAll(cfg.Upload.TempDir, 0o755); err != nil {
+		log.Fatalf("create upload dir: %v", err)
+	}
+
+	rootCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
 	// Start background cleanup
-	middleware.StartCleanup(cfg.Upload.TempDir, cfg.Upload.CleanupIntervalMin, cfg.Upload.FileExpiryMin)
+	middleware.StartCleanup(rootCtx, cfg.Upload.TempDir, cfg.Upload.CleanupIntervalMin, cfg.Upload.FileExpiryMin)
 
 	r := gin.Default()
 
@@ -64,7 +77,10 @@ func main() {
 	r.SetHTMLTemplate(tmpl)
 
 	// Static files
-	staticSub, _ := fs.Sub(staticFS, "static")
+	staticSub, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		log.Fatalf("sub static fs: %v", err)
+	}
 	r.StaticFS("/static", http.FS(staticSub))
 
 	// CORS
@@ -75,7 +91,7 @@ func main() {
 	// AllowCredentials: true.
 	r.Use(cors.New(cors.Config{
 		AllowOrigins:     []string{"*"},
-		AllowMethods:     []string{"GET", "POST", "DELETE", "OPTIONS"},
+		AllowMethods:     []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
 		AllowCredentials: false,
 	}))
@@ -83,9 +99,24 @@ func main() {
 	setupRoutes(r, database, cfg)
 
 	addr := fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)
-	log.Printf("MiMo WebUI starting on %s", addr)
-	if err := r.Run(addr); err != nil {
-		log.Fatalf("server: %v", err)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		log.Printf("MiMo WebUI starting on %s", addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("server: %v", err)
+		}
+	}()
+
+	<-rootCtx.Done()
+	log.Println("Shutting down server...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("server shutdown error: %v", err)
 	}
 }
 

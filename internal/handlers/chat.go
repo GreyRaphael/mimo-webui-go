@@ -308,9 +308,11 @@ func SendMessage(database *db.DB, uploadDir string) gin.HandlerFunc {
 		// If the current request has media but wasn't in the last DB message (edge case), handle inline.
 		// The user message was already saved above, so it's already in recentMsgs.
 
-		// Call MiMo API with background context (detached from browser connection).
+		// Call MiMo API with bounded background context (detached from browser connection).
 		// If browser navigates away mid-stream, the API continues and message is saved to DB.
-		resp, err := sess.Client.ChatCompletion(context.Background(), sess.ModelVersion, messages, req.Stream, nil)
+		streamCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		resp, err := sess.Client.ChatCompletion(streamCtx, sess.ModelVersion, messages, req.Stream, nil)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to call AI API"})
 			return

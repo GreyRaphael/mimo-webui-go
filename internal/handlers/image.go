@@ -3,9 +3,6 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"mimo-webui/internal/db"
@@ -89,22 +86,4 @@ func ImageUnderstandingHandler(database *db.DB, uploadDir string) gin.HandlerFun
 		}
 		c.JSON(http.StatusOK, chatResp)
 	}
-}
-
-// findUploadPath scans the uploadDir for a file whose name starts with fileID
-// and returns the full path, or "" if not found.
-func findUploadPath(uploadDir, fileID string) string {
-	entries, err := os.ReadDir(uploadDir)
-	if err != nil {
-		return ""
-	}
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		if strings.HasPrefix(e.Name(), fileID) {
-			return filepath.Join(uploadDir, e.Name())
-		}
-	}
-	return ""
 }

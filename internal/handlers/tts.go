@@ -3,7 +3,6 @@ package handlers
 import (
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -102,10 +101,6 @@ func TTSHandler(database *db.DB, uploadDir string) gin.HandlerFunc {
 		var chatResp mimo.ChatResponse
 		if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "decode response: " + err.Error()})
-			return
-		}
-		if resp.StatusCode != http.StatusOK {
-			c.JSON(resp.StatusCode, gin.H{"error": fmt.Sprintf("api returned status %d", resp.StatusCode)})
 			return
 		}
 

@@ -39,7 +39,7 @@ type ImageURLObj struct {
 // InputAudioObj carries inline audio data.
 type InputAudioObj struct {
 	Data   string `json:"data"`
-	Format string `json:"format"`
+	Format string `json:"format,omitempty"`
 }
 
 // VideoURLObj wraps a video URL for multimodal requests.

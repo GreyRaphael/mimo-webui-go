@@ -1,19 +1,31 @@
 package middleware
 
 import (
+	"context"
 	"log"
 	"os"
 	"path/filepath"
 	"time"
 )
 
-// StartCleanup goroutine periodically removes expired temp files.
-func StartCleanup(tempDir string, intervalMin, expiryMin int) {
+// StartCleanup goroutine periodically removes expired temp files until ctx is canceled.
+func StartCleanup(ctx context.Context, tempDir string, intervalMin, expiryMin int) {
+	if intervalMin <= 0 {
+		intervalMin = 30
+	}
+	if expiryMin <= 0 {
+		expiryMin = 60
+	}
 	go func() {
 		ticker := time.NewTicker(time.Duration(intervalMin) * time.Minute)
 		defer ticker.Stop()
-		for range ticker.C {
-			cleanup(tempDir, expiryMin)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				cleanup(tempDir, expiryMin)
+			}
 		}
 	}()
 }

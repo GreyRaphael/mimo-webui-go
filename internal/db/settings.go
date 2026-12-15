@@ -8,7 +8,7 @@ import (
 // GetSetting returns a setting value for a user, or empty string if not set.
 // Only sql.ErrNoRows is treated as "not set"; any other error is returned.
 func GetSetting(ctx context.Context, db *DB, userID int64, name string) (string, error) {
-	var value string
+	var value sql.NullString
 	err := db.QueryRowContext(ctx,
 		`SELECT value FROM settings WHERE user_id = ? AND name = ?`,
 		userID, name,
@@ -19,7 +19,7 @@ func GetSetting(ctx context.Context, db *DB, userID int64, name string) (string,
 		}
 		return "", err
 	}
-	return value, nil
+	return value.String, nil
 }
 
 // SetSetting upserts a setting value for a user.
@@ -44,11 +44,12 @@ func GetSettings(ctx context.Context, db *DB, userID int64) (map[string]string, 
 
 	result := make(map[string]string)
 	for rows.Next() {
-		var name, value string
+		var name string
+		var value sql.NullString
 		if err := rows.Scan(&name, &value); err != nil {
 			return nil, err
 		}
-		result[name] = value
+		result[name] = value.String
 	}
 	return result, rows.Err()
 }
