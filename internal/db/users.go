@@ -68,6 +68,15 @@ func UpdateLastLogin(ctx context.Context, db *DB, id int64) error {
 	return err
 }
 
+// UpdateUserPassword updates the password hash for the given user.
+func UpdateUserPassword(ctx context.Context, db *DB, id int64, passwordHash string) error {
+	_, err := db.ExecContext(ctx,
+		`UPDATE users SET password_hash = ? WHERE id = ?`,
+		passwordHash, id,
+	)
+	return err
+}
+
 // CountUsers returns the total number of users.
 func CountUsers(ctx context.Context, db *DB) (int, error) {
 	var n int

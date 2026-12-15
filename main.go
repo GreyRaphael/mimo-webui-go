@@ -95,6 +95,7 @@ func setupRoutes(r *gin.Engine, database *db.DB, cfg *config.Config) {
 	r.GET("/register", handlers.RegisterPage())
 	r.POST("/api/login", handlers.LoginHandler(database, cfg.Auth))
 	r.POST("/api/register", handlers.RegisterHandler(database, cfg.Auth))
+	r.POST("/api/logout", handlers.LogoutHandler())
 
 	// Redirect root to /chat
 	r.GET("/", func(c *gin.Context) {
@@ -154,6 +155,7 @@ func setupRoutes(r *gin.Engine, database *db.DB, cfg *config.Config) {
 		// User settings (per-user API key, base_url, etc.)
 		api.GET("/settings", handlers.GetSettings(database))
 		api.PUT("/settings", handlers.UpdateSettings(database))
+		api.POST("/password", handlers.ChangePasswordHandler(database))
 	}
 }
 

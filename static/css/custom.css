@@ -3,6 +3,8 @@
 /* Global: one size smaller */
 html { font-size: 14px; }
 
+[x-cloak] { display: none !important; }
+
 /* ============================================================
    Base / Typography
    ============================================================ */

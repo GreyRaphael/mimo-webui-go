@@ -8,6 +8,7 @@ import (
 	"mimo-webui/internal/auth"
 	"mimo-webui/internal/config"
 	"mimo-webui/internal/db"
+	"mimo-webui/internal/middleware"
 )
 
 // LoginPage renders the login page.
@@ -77,8 +78,73 @@ func LoginHandler(database *db.DB, cfg config.AuthConfig) gin.HandlerFunc {
 		// reverse proxy that forwards X-Forwarded-Proto), so the cookie is only
 		// sent over encrypted channels in production.
 		secure := c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https"
+		c.SetSameSite(http.SameSiteLaxMode)
 		c.SetCookie("token", token, cfg.JWTExpiryHours*3600, "/", "", secure, true)
 		c.Redirect(http.StatusFound, "/")
+	}
+}
+
+// LogoutHandler clears the authentication cookie.
+func LogoutHandler() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		secure := c.Request.TLS != nil || c.GetHeader("X-Forwarded-Proto") == "https"
+		c.SetSameSite(http.SameSiteLaxMode)
+		c.SetCookie("token", "", -1, "/", "", secure, true)
+		c.JSON(http.StatusOK, gin.H{"ok": true})
+	}
+}
+
+// ChangePasswordHandler updates the authenticated user's password.
+func ChangePasswordHandler(database *db.DB) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var req struct {
+			OldPassword string `json:"old_password"`
+			NewPassword string `json:"new_password"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误"})
+			return
+		}
+		if req.OldPassword == "" || req.NewPassword == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "原密码和新密码不能为空"})
+			return
+		}
+		if len(req.NewPassword) < 6 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "新密码至少需要 6 位"})
+			return
+		}
+		if len([]byte(req.NewPassword)) > 72 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "新密码长度不能超过 72 字节"})
+			return
+		}
+
+		authUser := middleware.GetAuthUser(c)
+		user, err := db.GetUserByID(c.Request.Context(), database, authUser.UserID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "查询用户失败"})
+			return
+		}
+		if user == nil {
+			c.JSON(http.StatusNotFound, gin.H{"error": "用户不存在"})
+			return
+		}
+
+		if err := auth.CheckPassword(user.PasswordHash, req.OldPassword); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "原密码错误"})
+			return
+		}
+
+		hash, err := auth.HashPassword(req.NewPassword)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "密码加密失败"})
+			return
+		}
+		if err := db.UpdateUserPassword(c.Request.Context(), database, user.ID, hash); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "修改密码失败"})
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{"ok": true})
 	}
 }
 
@@ -100,6 +166,22 @@ func RegisterHandler(database *db.DB, cfg config.AuthConfig) gin.HandlerFunc {
 			c.HTML(http.StatusOK, "pages/register.html", gin.H{
 				"Title":    "注册",
 				"Error":    "用户名和密码不能为空",
+				"Username": username,
+			})
+			return
+		}
+		if len(password) < 6 {
+			c.HTML(http.StatusOK, "pages/register.html", gin.H{
+				"Title":    "注册",
+				"Error":    "密码至少需要 6 位",
+				"Username": username,
+			})
+			return
+		}
+		if len([]byte(password)) > 72 {
+			c.HTML(http.StatusOK, "pages/register.html", gin.H{
+				"Title":    "注册",
+				"Error":    "密码长度不能超过 72 字节",
 				"Username": username,
 			})
 			return

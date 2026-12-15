@@ -1,5 +1,30 @@
 // MiMo WebUI - Main Application JavaScript
 
+// Configure marked.js once globally
+if (typeof marked !== 'undefined') {
+    marked.setOptions({ breaks: true, gfm: true, silent: true });
+}
+
+// Unified logout helper (clears HttpOnly cookie via backend)
+async function logout() {
+    try {
+        await fetch('/api/logout', { method: 'POST' });
+    } catch (e) {
+        console.error('logout:', e);
+    }
+    window.location.href = '/login';
+}
+
+// Fetch wrapper that redirects to /login on 401
+async function apiFetch(url, options = {}) {
+    const resp = await fetch(url, options);
+    if (resp.status === 401) {
+        window.location.href = '/login';
+        return null;
+    }
+    return resp;
+}
+
 // ============================================================
 // Mobile nav drawer + settings modal state
 // ============================================================
@@ -10,17 +35,18 @@ function mobileNavApp() {
         settingsForm: { base_url: '', api_key: '', model_version: 'mimo-v2.5' },
         settingsSaving: false,
         settingsSaved: false,
+        pwForm: { old_password: '', new_password: '', confirm_password: '' },
+        pwSaving: false,
+        pwError: '',
+        pwSaved: false,
 
         toggleNav() { this.navOpen = !this.navOpen; },
         closeNav() { this.navOpen = false; },
 
         async loadSettings() {
             try {
-                const resp = await fetch('/api/settings');
-                if (resp.status === 401) {
-                    window.location.href = '/login';
-                    return;
-                }
+                const resp = await apiFetch('/api/settings');
+                if (!resp) return;
                 if (resp.ok) {
                     const data = await resp.json();
                     this.settingsForm.base_url = data.base_url || '';
@@ -33,21 +59,58 @@ function mobileNavApp() {
             this.settingsSaving = true;
             this.settingsSaved = false;
             try {
-                const resp = await fetch('/api/settings', {
+                const resp = await apiFetch('/api/settings', {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(this.settingsForm)
                 });
-                if (resp.status === 401) {
-                    window.location.href = '/login';
-                    return;
-                }
+                if (!resp) return;
                 if (resp.ok) {
                     this.settingsSaved = true;
                     setTimeout(() => { this.settingsSaved = false; this.showSettings = false; }, 1500);
                 }
             } catch (e) { console.error('saveSettings:', e); }
             finally { this.settingsSaving = false; }
+        },
+        async changePassword() {
+            this.pwError = '';
+            this.pwSaved = false;
+            if (!this.pwForm.old_password || !this.pwForm.new_password) {
+                this.pwError = '请填写原密码和新密码';
+                return;
+            }
+            if (this.pwForm.new_password.length < 6) {
+                this.pwError = '新密码至少需要 6 位';
+                return;
+            }
+            if (this.pwForm.new_password !== this.pwForm.confirm_password) {
+                this.pwError = '两次输入的新密码不一致';
+                return;
+            }
+            this.pwSaving = true;
+            try {
+                const resp = await apiFetch('/api/password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        old_password: this.pwForm.old_password,
+                        new_password: this.pwForm.new_password
+                    })
+                });
+                if (!resp) return;
+                if (resp.ok) {
+                    this.pwSaved = true;
+                    this.pwForm = { old_password: '', new_password: '', confirm_password: '' };
+                    setTimeout(() => { this.pwSaved = false; }, 2000);
+                } else {
+                    const err = await resp.json().catch(() => ({}));
+                    this.pwError = err.error || '修改密码失败';
+                }
+            } catch (e) {
+                this.pwError = '请求失败: ' + e.message;
+            } finally {
+                this.pwSaving = false;
+            }
         }
     };
 }
@@ -56,9 +119,6 @@ function mobileNavApp() {
 function renderMarkdownSafe(text) {
     if (!text) return '';
     try {
-        text = text
-            .replace(/^(#{1,6})([^\s#])/gm, '$1 $2')
-            .replace(/^([-*+])([^\s])/gm, '$1 $2');
         const rawHtml = typeof marked !== 'undefined' ? marked.parse(text) : text;
         return typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(rawHtml) : rawHtml;
     } catch (e) {

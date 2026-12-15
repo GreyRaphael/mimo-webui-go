@@ -52,7 +52,7 @@
                 <span>👤 {{.user.Username}}</span>
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
             </button>
-            <a href="/login" class="text-red-400 hover:text-red-300" onclick="document.cookie='token=;path=/;max-age=0'">退出</a>
+            <a href="/login" class="text-red-400 hover:text-red-300" @click.prevent="logout()">退出</a>
         </div>
         {{end}}
     </div>
@@ -243,13 +243,15 @@ function audioApp() {
             try {
                 const form = new FormData();
                 form.append('file', file);
-                const resp = await fetch('/api/upload', { method: 'POST', body: form });
+                const resp = await apiFetch('/api/upload', { method: 'POST', body: form });
+                if (!resp) return;
                 if (!resp.ok) {
                     const err = await resp.json();
                     throw new Error(err.error || 'Upload failed');
                 }
                 const data = await resp.json();
                 this.fileId = data.file_id;
+                if (this.previewUrl && this.previewUrl.startsWith('blob:')) URL.revokeObjectURL(this.previewUrl);
                 this.previewUrl = URL.createObjectURL(file);
                 saveFileToDB('audio_file', file);
             } catch (e) {
@@ -262,6 +264,7 @@ function audioApp() {
         clearFile() {
             this.fileId = '';
             this.fileName = '';
+            if (this.previewUrl && this.previewUrl.startsWith('blob:')) URL.revokeObjectURL(this.previewUrl);
             this.previewUrl = '';
             removeFileFromDB('audio_file');
         },
@@ -286,11 +289,12 @@ function audioApp() {
                 if (this.fileId) body.file_id = this.fileId;
                 else body.url = this.audioUrl;
 
-                const resp = await fetch('/api/audio', {
+                const resp = await apiFetch('/api/audio', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(body)
                 });
+                if (!resp) return;
 
                 if (!resp.ok) {
                     const err = await resp.json();
@@ -317,6 +321,7 @@ function audioApp() {
         },
 
         clearAll() {
+            if (this.previewUrl && this.previewUrl.startsWith('blob:')) URL.revokeObjectURL(this.previewUrl);
             this.result = ''; this.reasoning = ''; this.error = ''; this.fileId = ''; this.fileName = ''; this.previewUrl = ''; this.audioUrl = '';
             sessionStorage.removeItem('audio_analysis');
             removeFileFromDB('audio_file');
@@ -359,6 +364,38 @@ function audioApp() {
             </button>
         </div>
         <div x-show="settingsSaved" class="text-green-400 text-sm text-center">✓ 已保存</div>
+        <details class="border-t border-gray-700 pt-3">
+            <summary class="text-sm font-medium text-gray-300 cursor-pointer hover:text-blue-400 select-none">🔒 修改密码</summary>
+            <div class="mt-3 space-y-3">
+                <div>
+                    <label class="text-xs text-gray-400 mb-1 block">原密码</label>
+                    <input type="password" x-model="pwForm.old_password" autocomplete="current-password"
+                        class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-gray-100 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                        placeholder="输入原密码">
+                </div>
+                <div>
+                    <label class="text-xs text-gray-400 mb-1 block">新密码 (至少 6 位)</label>
+                    <input type="password" x-model="pwForm.new_password" autocomplete="new-password"
+                        class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-gray-100 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                        placeholder="输入新密码">
+                </div>
+                <div>
+                    <label class="text-xs text-gray-400 mb-1 block">确认新密码</label>
+                    <input type="password" x-model="pwForm.confirm_password" autocomplete="new-password"
+                        class="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-gray-100 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                        placeholder="再次输入新密码">
+                </div>
+                <div x-show="pwError" class="text-red-400 text-xs" x-text="pwError"></div>
+                <div x-show="pwSaved" class="text-green-400 text-xs">✓ 密码已修改</div>
+                <div class="flex justify-end">
+                    <button @click="changePassword()" :disabled="pwSaving"
+                        class="px-4 py-1.5 bg-gray-700 hover:bg-gray-600 border border-gray-600 rounded-lg text-xs transition">
+                        <span x-show="!pwSaving">确认修改</span>
+                        <span x-show="pwSaving">提交中...</span>
+                    </button>
+                </div>
+            </div>
+        </details>
     </div>
 </div>
 

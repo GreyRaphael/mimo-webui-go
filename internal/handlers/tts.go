@@ -90,20 +90,11 @@ func TTSHandler(database *db.DB, uploadDir string) gin.HandlerFunc {
 		defer resp.Body.Close()
 
 		if req.Stream {
-			w := c.Writer
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.Header().Set("Cache-Control", "no-cache")
-			w.Header().Set("Connection", "keep-alive")
-			w.Header().Set("X-Accel-Buffering", "no")
-			w.WriteHeader(http.StatusOK)
-
-			flusher, ok := w.(http.Flusher)
+			flusher, ok := setupSSE(c)
 			if !ok {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "streaming not supported"})
 				return
 			}
-
-			relaySSEStream(w, flusher, resp.Body, nil, nil)
+			relaySSEStream(c.Writer, flusher, resp.Body, nil, nil)
 			return
 		}
 

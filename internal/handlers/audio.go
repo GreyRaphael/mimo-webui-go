@@ -71,7 +71,10 @@ func AudioUnderstandingHandler(database *db.DB, uploadDir string) gin.HandlerFun
 		defer resp.Body.Close()
 
 		if req.Stream {
-			flusher, _ := c.Writer.(http.Flusher)
+			flusher, ok := setupSSE(c)
+			if !ok {
+				return
+			}
 			relaySSEStream(c.Writer, flusher, resp.Body, nil, nil)
 			return
 		}

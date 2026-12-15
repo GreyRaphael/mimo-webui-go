@@ -2,10 +2,14 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -74,7 +78,11 @@ func DeleteSession(database *db.DB) gin.HandlerFunc {
 		user := middleware.GetAuthUser(c)
 
 		if err := db.DeleteSession(c.Request.Context(), database, sessionID, user.UserID); err != nil {
-			c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+			if errors.Is(err, sql.ErrNoRows) {
+				c.JSON(http.StatusNotFound, gin.H{"error": "session not found"})
+			} else {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete session"})
+			}
 			return
 		}
 
@@ -101,31 +109,31 @@ func GenerateTitle(database *db.DB) gin.HandlerFunc {
 		}
 
 		// Get the first user message
-		msgs, err := db.ListMessages(c.Request.Context(), database, sessionID, 5)
-		if err != nil || len(msgs) == 0 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "no messages"})
+		firstUserMsg, err := db.GetFirstUserMessage(c.Request.Context(), database, sessionID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load messages"})
 			return
-		}
-
-		var firstUserMsg string
-		for _, m := range msgs {
-			if m.Role == "user" && m.Content != nil && *m.Content != "" {
-				firstUserMsg = *m.Content
-				break
-			}
 		}
 		if firstUserMsg == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "no user message found"})
 			return
 		}
 
+		// Truncate long message before generating title
+		msgForTitle := firstUserMsg
+		if runes := []rune(msgForTitle); len(runes) > 500 {
+			msgForTitle = string(runes[:500])
+		}
+
 		// Call MiMo API to generate title
-		prompt := "请根据以下对话内容生成一个简短的标题（不超过15个字），只输出标题本身，不要任何标点符号或额外文字：\n\n" + firstUserMsg
+		prompt := "请根据以下对话内容生成一个简短的标题（不超过15个字），只输出标题本身，不要任何标点符号或额外文字：\n\n" + msgForTitle
 		messages := []mimo.Message{
 			{Role: "user", Content: mimo.TextContent(prompt)},
 		}
 
-		resp, err := sess.Client.ChatCompletion(context.Background(), sess.ModelVersion, messages, false, nil)
+		titleCtx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+		resp, err := sess.Client.ChatCompletion(titleCtx, sess.ModelVersion, messages, false, nil)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate title"})
 			return
@@ -178,6 +186,10 @@ func SendMessage(database *db.DB, uploadDir string) gin.HandlerFunc {
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+			return
+		}
+		if strings.TrimSpace(req.Content) == "" && req.MediaURL == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "消息内容不能为空"})
 			return
 		}
 
@@ -243,43 +255,52 @@ func SendMessage(database *db.DB, uploadDir string) gin.HandlerFunc {
 					mediaType = *m.MediaType
 				}
 
-				// Convert local file paths to base64 data URIs
 				mediaURL := *m.MediaURL
-				// Handle /api/media/{file_id} paths (stored in DB for display)
-				if strings.HasPrefix(mediaURL, "/api/media/") {
-					fileID := strings.TrimPrefix(mediaURL, "/api/media/")
-					if actualPath := findUploadPath(uploadDir, fileID); actualPath != "" {
-						mediaURL = actualPath
+				mediaResolved := false
+				if strings.HasPrefix(mediaURL, "http://") || strings.HasPrefix(mediaURL, "https://") || strings.HasPrefix(mediaURL, "data:") {
+					mediaResolved = true
+				} else {
+					localPath := mediaURL
+					if strings.HasPrefix(mediaURL, "/api/media/") {
+						fileID := strings.TrimPrefix(mediaURL, "/api/media/")
+						localPath = findUploadPath(uploadDir, fileID)
 					}
-				}
-				// Convert local file paths to base64 data URIs
-				if !strings.HasPrefix(mediaURL, "http") && !strings.HasPrefix(mediaURL, "data:") {
-					if dataURI, err := mimo.FileToBase64DataURI(mediaURL); err == nil {
-						mediaURL = dataURI
+					if localPath != "" {
+						if dataURI, err := mimo.FileToBase64DataURI(localPath); err == nil {
+							mediaURL = dataURI
+							mediaResolved = true
+						}
 					}
 				}
 
-				switch {
-				case mediaType == "image":
-					parts = append(parts, mimo.ContentPart{
-						Type:     "image_url",
-						ImageURL: &mimo.ImageURLObj{URL: mediaURL},
-					})
-				case mediaType == "audio":
-					parts = append(parts, mimo.ContentPart{
-						Type:       "input_audio",
-						InputAudio: &mimo.InputAudioObj{Data: mediaURL},
-					})
-				case mediaType == "video":
-					parts = append(parts, mimo.ContentPart{
-						Type:     "video_url",
-						VideoURL: &mimo.VideoURLObj{URL: mediaURL},
-					})
+				if mediaResolved {
+					switch mediaType {
+					case "image":
+						parts = append(parts, mimo.ContentPart{
+							Type:     "image_url",
+							ImageURL: &mimo.ImageURLObj{URL: mediaURL},
+						})
+					case "audio":
+						parts = append(parts, mimo.ContentPart{
+							Type:       "input_audio",
+							InputAudio: &mimo.InputAudioObj{Data: mediaURL},
+						})
+					case "video":
+						parts = append(parts, mimo.ContentPart{
+							Type:     "video_url",
+							VideoURL: &mimo.VideoURLObj{URL: mediaURL},
+						})
+					}
 				}
 
+				if len(parts) == 0 {
+					continue
+				}
 				msg.Content = mimo.MultiContent(parts)
 			} else if m.Content != nil {
 				msg.Content = mimo.TextContent(*m.Content)
+			} else {
+				continue
 			}
 			messages = append(messages, msg)
 		}
@@ -297,37 +318,30 @@ func SendMessage(database *db.DB, uploadDir string) gin.HandlerFunc {
 		defer resp.Body.Close()
 
 		if req.Stream {
-			// SSE streaming — relay raw API data lines directly to browser.
-			// Per MiMo API docs, each data: line is a complete JSON object.
-			w := c.Writer
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.Header().Set("Cache-Control", "no-cache")
-			w.Header().Set("Connection", "keep-alive")
-			w.Header().Set("X-Accel-Buffering", "no")
-			w.WriteHeader(http.StatusOK)
-
-			flusher, ok := w.(http.Flusher)
+			flusher, ok := setupSSE(c)
 			if !ok {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "streaming not supported"})
 				return
 			}
 
-			var fullContent string
-			var fullReasoning string
+			var fullContent strings.Builder
+			var fullReasoning strings.Builder
 
-			relaySSEStream(w, flusher, resp.Body,
-				func(content string) { fullContent += content },
-				func(reasoning string) { fullReasoning += reasoning },
+			relaySSEStream(c.Writer, flusher, resp.Body,
+				func(content string) { fullContent.WriteString(content) },
+				func(reasoning string) { fullReasoning.WriteString(reasoning) },
 			)
 
 			// Save assistant message after stream completes
-			if fullContent != "" {
-				assistantContent := fullContent
+			if fullContent.Len() > 0 {
+				assistantContent := fullContent.String()
 				var reasoningPtr *string
-				if fullReasoning != "" {
-					reasoningPtr = &fullReasoning
+				if fullReasoning.Len() > 0 {
+					r := fullReasoning.String()
+					reasoningPtr = &r
 				}
-				db.CreateMessage(context.Background(), database, sessionID, "assistant", &assistantContent, nil, nil, reasoningPtr)
+				if _, err := db.CreateMessage(context.Background(), database, sessionID, "assistant", &assistantContent, nil, nil, reasoningPtr); err != nil {
+					log.Printf("[chat] save assistant message: %v", err)
+				}
 			}
 		} else {
 			// Non-streaming response.
@@ -349,7 +363,9 @@ func SendMessage(database *db.DB, uploadDir string) gin.HandlerFunc {
 			}
 
 			if assistantContent != "" {
-				db.CreateMessage(c.Request.Context(), database, sessionID, "assistant", &assistantContent, nil, nil, nil)
+				if _, err := db.CreateMessage(c.Request.Context(), database, sessionID, "assistant", &assistantContent, nil, nil, nil); err != nil {
+					log.Printf("[chat] save assistant message: %v", err)
+				}
 			}
 
 			c.JSON(http.StatusOK, chatResp)

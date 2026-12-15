@@ -1,6 +1,9 @@
 package db
 
-import "context"
+import (
+	"context"
+	"database/sql"
+)
 
 // Message represents a row in the messages table.
 type Message struct {
@@ -26,11 +29,14 @@ func CreateMessage(ctx context.Context, db *DB, sessionID, role string, content,
 	return res.LastInsertId()
 }
 
-// ListMessages returns messages for a session, oldest first, limited by limit.
+// ListMessages returns the most recent messages for a session, ordered oldest first.
 func ListMessages(ctx context.Context, db *DB, sessionID string, limit int) ([]Message, error) {
 	rows, err := db.QueryContext(ctx,
 		`SELECT id, session_id, role, content, media_type, media_url, reasoning, created_at
-		 FROM messages WHERE session_id = ? ORDER BY created_at ASC LIMIT ?`,
+		 FROM (
+			SELECT id, session_id, role, content, media_type, media_url, reasoning, created_at
+			FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?
+		 ) ORDER BY id ASC`,
 		sessionID, limit,
 	)
 	if err != nil {
@@ -47,4 +53,22 @@ func ListMessages(ctx context.Context, db *DB, sessionID string, limit int) ([]M
 		msgs = append(msgs, m)
 	}
 	return msgs, rows.Err()
+}
+
+// GetFirstUserMessage returns the first non-empty user message content for a session.
+func GetFirstUserMessage(ctx context.Context, db *DB, sessionID string) (string, error) {
+	var content string
+	err := db.QueryRowContext(ctx,
+		`SELECT content FROM messages
+		 WHERE session_id = ? AND role = 'user' AND content IS NOT NULL AND content != ''
+		 ORDER BY id ASC LIMIT 1`,
+		sessionID,
+	).Scan(&content)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return "", nil
+		}
+		return "", err
+	}
+	return content, nil
 }
